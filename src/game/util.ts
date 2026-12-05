@@ -98,3 +98,6 @@ export class Noise {
 }
 
 export const rnd = (r: () => number, a: number, b: number) => a + (r() - 0.5 + 0.5) * (b - a);
+
+/** Estado global de qualidade gráfica (definido antes de gerar texturas/materiais) */
+export const GFX = { tex: 1 as 0 | 1 | 2, msaa: 0, a2c: false };

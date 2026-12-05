@@ -52,11 +52,13 @@ export class ChaseCam {
   look = new V3();
   smoothY = 0;
   kick = 0; kickV = 0; lastLanding = 0;
-  fov = 62; roll = 0; pitchOff = 0;
+  fov = 62; fovBase = 62; fovBoost = 0; shake = 0; roll = 0; pitchOff = 0;
   noise = new Noise(9);
   t = 0;
   zoom = 1;
-  constructor(aspect: number) { this.cam = new THREE.PerspectiveCamera(62, aspect, 0.15, 5200); }
+  constructor(aspect: number) { this.cam = new THREE.PerspectiveCamera(62, aspect, 0.2, 5200); }
+  /** impacto de lama/água na câmera: solavanco curto + tremor que decai */
+  jolt(a: number) { this.kickV -= a * 2.2; this.shake = Math.min(0.07, this.shake + a * 0.045); this.fovBoost += a * 3; }
   init(veh: Vehicle) {
     const f = veh.forward();
     this.yaw = Math.atan2(f.x, f.z); this.smoothY = veh.pos.y;
@@ -93,7 +95,8 @@ export class ChaseCam {
     this.rel.x += (tgtRel.x - this.rel.x) * kx; this.rel.z += (tgtRel.z - this.rel.z) * kx; this.rel.y += (tgtRel.y - this.rel.y) * ky;
     const pos = carP.clone().add(this.rel).addScaledVector(veh.v, 0.012);
     // vibração (pedras, buracos, terreno irregular, derrapagem)
-    const amp = clamp(veh.bump * 0.9 + spd * 0.0003 * surfRough + veh.scrape * 0.000012 + veh.crash * 0.25, 0, 0.09);
+    this.shake *= Math.exp(-dt * 4.5);
+    const amp = clamp(veh.bump * 0.9 + spd * 0.0003 * surfRough + veh.scrape * 0.000012 + veh.crash * 0.25 + this.shake, 0, 0.1);
     const nx = this.noise.perlin(this.t * 22, 1.3), ny = this.noise.perlin(this.t * 25, 7.7), nz = this.noise.perlin(this.t * 19, 3.1);
     pos.x += nx * amp * 0.5; pos.y += ny * amp; pos.z += nz * amp * 0.5;
     const g = world.ground(pos.x, pos.z) + 0.55;
@@ -109,8 +112,11 @@ export class ChaseCam {
     this.cam.lookAt(this.look);
     this.cam.rotateZ(this.roll + nx * amp * 0.12);
     // campo de visão
-    const fovT = 60 + clamp(spd * 0.1, 0, 14) + (veh.damage.total > 0 ? 0 : 0);
-    this.fov += (fovT - this.fov) * (1 - Math.exp(-dt * 2));
+    // FOV cinematográfico: abre com a velocidade e com a aceleração, fecha levemente ao frear, abre no ar
+    this.fovBoost *= Math.exp(-dt * 3);
+    const accK = clamp(veh.acc.z * 0.075, -2.2, 3.4);
+    const fovT = this.fovBase - 2 + clamp(spd * 0.115, 0, 15) + accK + (veh.airborne > 0.2 ? 1.8 : 0) + this.fovBoost;
+    this.fov += (fovT - this.fov) * (1 - Math.exp(-dt * (accK > 0 ? 2.6 : 1.6)));
     if (Math.abs(this.cam.fov - this.fov) > 0.02) { this.cam.fov = this.fov; this.cam.updateProjectionMatrix(); }
   }
 }

@@ -5,9 +5,9 @@ import { VegKind, VegRule } from './biomes';
 import { World } from './world';
 import { KindDef, Field, Colliders, Item, foliageMaterial } from './field';
 import { CH } from './terrain';
-import { barkTextures, leafTexture, BarkKind, LeafKind } from './foliage';
+import { barkTextures, leafTexture, leafNormal, BarkKind, LeafKind } from './foliage';
 import { terrainTexture } from './textures';
-import { mulberry32, hash2, Noise, clamp } from './util';
+import { mulberry32, hash2, Noise, clamp, GFX } from './util';
 
 type C3 = [number, number, number];
 const V3 = THREE.Vector3;
@@ -62,7 +62,7 @@ function tube(g: GB, pts: THREE.Vector3[], radii: number[], sides: number, col: 
       const dx = nrm.x * Math.cos(a) + bin.x * Math.sin(a), dy = nrm.y * Math.cos(a) + bin.y * Math.sin(a), dz = nrm.z * Math.cos(a) + bin.z * Math.sin(a);
       const rr = radii[i] * (1 + (jit ? jit * Math.sin(a * 5 + i * 1.7) * 0.5 + (r ? (r() - 0.5) * jit * 0.5 : 0) : 0));
       const sh = 0.8 + 0.2 * Math.cos(a);
-      g.v(pts[i].x + dx * rr, pts[i].y + dy * rr, pts[i].z + dz * rr, dx, dy, dz, j / sides * 1.5, len / Math.max(0.5, radii[0] * 6.28 * 1.4), [col[0] * sh, col[1] * sh, col[2] * sh]);
+      g.v(pts[i].x + dx * rr, pts[i].y + dy * rr, pts[i].z + dz * rr, dx, dy, dz, j / sides * 2, len / Math.max(0.35, radii[0] * 6.283 * 1.15), [col[0] * sh, col[1] * sh, col[2] * sh]);
     }
   }
   const row = sides + 1;
@@ -115,8 +115,10 @@ function cluster(g: GB, pos: THREE.Vector3, size: number, cols: C3[], cc: THREE.
     const up = new V3().crossVectors(n, right).normalize();
     if (hang) { up.set((r() - 0.5) * 0.3, -1, (r() - 0.5) * 0.3).normalize(); right.crossVectors(up, n).normalize(); }
     const c = pick(r, cols), d = pos.distanceTo(cc);
-    const shade = 0.5 + 0.55 * clamp(d / ccR, 0, 1.1);
-    const k = (0.88 + 0.24 * r()) * shade;
+    const dn = clamp(d / ccR, 0, 1.1);
+    const topK = clamp((pos.y - cc.y) / Math.max(1, ccR), -1, 1);
+    const shade = (0.3 + 0.78 * Math.pow(dn, 0.85)) * (0.86 + 0.2 * topK);
+    const k = (0.86 + 0.28 * r()) * shade;
     const sz = size * (0.8 + 0.4 * r());
     card(g, pos.clone().addScaledVector(randDir(r), size * 0.15), right, up, sz, sz, [c[0] * k, c[1] * k, c[2] * k], cc, 0.85, false);
   }
@@ -127,17 +129,17 @@ interface TreeP {
   H: [number, number]; R: number; crown: number; spread: number; levels: number; nb: number; roots: number; lean: number;
   cols: C3[]; leafSize: number; flat?: boolean; upward: number; bare?: boolean; droop?: number; hang?: boolean; vines?: boolean; bark: BarkKind;
 }
-const GREEN: C3[] = [[1.25, 1.4, 0.7], [1.5, 1.6, 0.7], [1.1, 1.3, 0.65], [1.7, 1.65, 0.6]];
+const GREEN: C3[] = [[1.05, 1.18, 0.78], [1.25, 1.34, 0.76], [0.95, 1.1, 0.72], [1.4, 1.38, 0.7]];
 const TREES: Record<string, TreeP> = {
   oak: { H: [14, 20], R: 0.5, crown: 0.28, spread: 0.55, levels: 2, nb: 8, roots: 6, lean: 0.4, cols: GREEN, leafSize: 3.4, upward: 0.4, bark: 'rough' },
-  beech: { H: [18, 26], R: 0.42, crown: 0.4, spread: 0.4, levels: 2, nb: 7, roots: 5, lean: 0.25, cols: [[1.1, 1.4, 0.6], [1.3, 1.5, 0.6], [1.9, 1.3, 0.4]], leafSize: 3.2, upward: 0.6, bark: 'euca' },
-  birch: { H: [11, 17], R: 0.22, crown: 0.38, spread: 0.3, levels: 2, nb: 7, roots: 0, lean: 0.6, cols: [[1.5, 1.8, 0.6], [1.8, 1.9, 0.5], [1.3, 1.6, 0.6]], leafSize: 2.2, upward: 0.7, bark: 'birch', droop: 0.3 },
+  beech: { H: [18, 26], R: 0.42, crown: 0.4, spread: 0.4, levels: 2, nb: 7, roots: 5, lean: 0.25, cols: [[0.95, 1.2, 0.7], [1.1, 1.3, 0.7], [1.5, 1.15, 0.55]], leafSize: 3.2, upward: 0.6, bark: 'euca' },
+  birch: { H: [11, 17], R: 0.22, crown: 0.38, spread: 0.3, levels: 2, nb: 7, roots: 0, lean: 0.6, cols: [[1.25, 1.5, 0.7], [1.45, 1.55, 0.62], [1.1, 1.35, 0.7]], leafSize: 2.2, upward: 0.7, bark: 'birch', droop: 0.3 },
   birchBare: { H: [10, 16], R: 0.2, crown: 0.3, spread: 0.3, levels: 3, nb: 8, roots: 0, lean: 0.6, cols: GREEN, leafSize: 1, upward: 0.7, bark: 'birch', bare: true, droop: 0.4 },
   deadTree: { H: [6, 11], R: 0.3, crown: 0.25, spread: 0.45, levels: 3, nb: 7, roots: 4, lean: 0.8, cols: GREEN, leafSize: 1, upward: 0.45, bark: 'dead', bare: true },
-  acacia: { H: [5, 8], R: 0.3, crown: 0.55, spread: 0.85, levels: 2, nb: 6, roots: 3, lean: 1.2, cols: [[1.5, 1.5, 0.6], [1.3, 1.4, 0.55]], leafSize: 2.4, upward: 0.05, flat: true, bark: 'rough' },
-  eucalypt: { H: [22, 30], R: 0.38, crown: 0.62, spread: 0.3, levels: 2, nb: 7, roots: 3, lean: 0.8, cols: [[1.4, 1.5, 1.1], [1.2, 1.4, 1.0], [1.6, 1.6, 1.0]], leafSize: 3.2, upward: 0.5, hang: true, bark: 'euca' },
-  canopy: { H: [22, 30], R: 0.7, crown: 0.45, spread: 0.45, levels: 2, nb: 8, roots: 8, lean: 0.4, cols: [[1.1, 1.5, 0.6], [1.3, 1.65, 0.6], [0.9, 1.3, 0.5]], leafSize: 4.2, upward: 0.45, vines: true, bark: 'rough' },
-  mangoTree: { H: [9, 13], R: 0.42, crown: 0.2, spread: 0.62, levels: 2, nb: 8, roots: 5, lean: 0.3, cols: [[0.9, 1.3, 0.5], [1.1, 1.45, 0.5], [0.8, 1.15, 0.45]], leafSize: 2.8, upward: 0.35, bark: 'rough' },
+  acacia: { H: [5, 8], R: 0.3, crown: 0.55, spread: 0.85, levels: 2, nb: 6, roots: 3, lean: 1.2, cols: [[1.3, 1.3, 0.7], [1.15, 1.25, 0.65]], leafSize: 2.4, upward: 0.05, flat: true, bark: 'rough' },
+  eucalypt: { H: [22, 30], R: 0.38, crown: 0.62, spread: 0.3, levels: 2, nb: 7, roots: 3, lean: 0.8, cols: [[1.2, 1.3, 1.05], [1.05, 1.2, 0.98], [1.35, 1.4, 1.0]], leafSize: 3.2, upward: 0.5, hang: true, bark: 'euca' },
+  canopy: { H: [22, 30], R: 0.7, crown: 0.45, spread: 0.45, levels: 2, nb: 8, roots: 8, lean: 0.4, cols: [[0.95, 1.3, 0.7], [1.1, 1.4, 0.7], [0.8, 1.15, 0.62]], leafSize: 4.2, upward: 0.45, vines: true, bark: 'rough' },
+  mangoTree: { H: [9, 13], R: 0.42, crown: 0.2, spread: 0.62, levels: 2, nb: 8, roots: 5, lean: 0.3, cols: [[0.82, 1.15, 0.6], [0.98, 1.28, 0.6], [0.72, 1.02, 0.56]], leafSize: 2.8, upward: 0.35, bark: 'rough' },
 };
 const LEAF_OF: Record<string, LeafKind> = { oak: 'broad', beech: 'broad', birch: 'broad', birchBare: 'broad', deadTree: 'broad', acacia: 'broad', eucalypt: 'euca', canopy: 'big', mangoTree: 'broad' };
 
@@ -209,10 +211,10 @@ function broadleaf(kind: string, r: () => number, detail: number): [GB, GB] {
 // ---------- coníferas ----------
 interface PineP { H: [number, number]; R: number; crown: number; tiers: number; per: number; blen: number; droop: number; snow: number; cols: C3[]; skip?: number }
 const PINES: Record<string, PineP> = {
-  pineTall: { H: [20, 30], R: 0.38, crown: 0.3, tiers: 20, per: 5, blen: 0.17, droop: 0.35, snow: 0, cols: [[1.5, 1.8, 1.2], [1.3, 1.7, 1.2], [1.7, 1.9, 1.1]] },
-  spruce: { H: [16, 25], R: 0.35, crown: 0.12, tiers: 26, per: 6, blen: 0.17, droop: 0.55, snow: 0, cols: [[1.2, 1.6, 1.2], [1.0, 1.4, 1.1], [1.4, 1.7, 1.2]] },
-  pineSnow: { H: [18, 26], R: 0.36, crown: 0.2, tiers: 24, per: 6, blen: 0.17, droop: 0.5, snow: 0.8, cols: [[1.2, 1.6, 1.3], [1.0, 1.4, 1.2]] },
-  giantPine: { H: [32, 44], R: 0.5, crown: 0.58, tiers: 16, per: 4, blen: 0.15, droop: 0.3, snow: 0.2, cols: [[1.4, 1.7, 1.1], [1.2, 1.55, 1.0]], skip: 0.3 },
+  pineTall: { H: [20, 30], R: 0.38, crown: 0.3, tiers: 20, per: 5, blen: 0.17, droop: 0.35, snow: 0, cols: [[1.25, 1.5, 1.1], [1.1, 1.4, 1.1], [1.4, 1.55, 1.05]] },
+  spruce: { H: [16, 25], R: 0.35, crown: 0.12, tiers: 26, per: 6, blen: 0.17, droop: 0.55, snow: 0, cols: [[1.05, 1.35, 1.1], [0.9, 1.2, 1.0], [1.2, 1.45, 1.1]] },
+  pineSnow: { H: [18, 26], R: 0.36, crown: 0.2, tiers: 24, per: 6, blen: 0.17, droop: 0.5, snow: 0.8, cols: [[1.05, 1.35, 1.15], [0.9, 1.2, 1.05]] },
+  giantPine: { H: [32, 44], R: 0.5, crown: 0.58, tiers: 16, per: 4, blen: 0.15, droop: 0.3, snow: 0.2, cols: [[1.2, 1.45, 1.0], [1.05, 1.32, 0.95]], skip: 0.3 },
 };
 function pine(kind: string, r: () => number, detail: number): [GB, GB] {
   const P = PINES[kind];
@@ -486,7 +488,7 @@ function barkMat(kind: BarkKind, tint: THREE.Color): THREE.Material {
   let m = matCache.get(key);
   if (!m) {
     const t = barkTextures(kind);
-    const mm = new THREE.MeshStandardMaterial({ map: t.map, bumpMap: t.bump, bumpScale: 2.2, vertexColors: true, roughness: 0.95, color: tint });
+    const mm = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, normalScale: new THREE.Vector2(1.25, 1.25), vertexColors: true, roughness: 0.96, color: tint, envMapIntensity: 0.6 });
     foliageMaterial(mm);
     m = mm; matCache.set(key, m);
   }
@@ -496,8 +498,9 @@ function leafMat(kind: LeafKind, tint: THREE.Color): THREE.Material {
   const key = 'l' + kind;
   let m = matCache.get(key);
   if (!m) {
-    const mm = new THREE.MeshStandardMaterial({ map: leafTexture(kind), alphaTest: 0.42, side: THREE.DoubleSide, vertexColors: true, roughness: 0.78, color: tint });
-    foliageMaterial(mm);
+    const ln = leafNormal(kind);
+    const mm = new THREE.MeshStandardMaterial({ map: leafTexture(kind), ...(ln ? { normalMap: ln, normalScale: new THREE.Vector2(0.8, 0.8) } : {}), alphaTest: 0.4, alphaToCoverage: GFX.a2c, side: THREE.DoubleSide, vertexColors: true, roughness: 0.68, color: tint, envMapIntensity: 0.55 });
+    foliageMaterial(mm, true);
     m = mm; matCache.set(key, m);
   }
   return m;

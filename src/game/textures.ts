@@ -1,7 +1,7 @@
 // AGENTE 2 (Terrain & Material Specialist): texturas PBR procedurais (albedo + altura) ladrilháveis
 import * as THREE from 'three';
 import { TexKind } from './biomes';
-import { mulberry32 } from './util';
+import { mulberry32, GFX } from './util';
 
 const tables = new Map<string, Float32Array>();
 function table(per: number, seed: number): Float32Array {
@@ -97,6 +97,12 @@ const GEN: Record<TexKind, Gen> = {
     // gravetos e matéria orgânica
     const org = idr(Math.floor(u * 384) * 131 + Math.floor(v * 384), 3);
     if (org > 0.994) { r = 0.25; g = 0.17; b = 0.08; }
+    // microdetalhe de grãos e filmes de água nas depressões
+    const micro = fbmT(u, v, 128, 2, 15), sheen = sstep(0.3, 0.1, h) * sstep(0.4, 0.7, fbmT(u, v, 5, 3, 16));
+    const mm = 0.86 + 0.28 * micro;
+    r *= mm; g *= mm; b *= mm * (1 + sheen * 0.25);
+    r *= 1 - sheen * 0.3; g *= 1 - sheen * 0.3; b *= 1 - sheen * 0.22;
+    h = Math.min(1, Math.max(0, h + (micro - 0.5) * 0.14));
     o[0] = r; o[1] = g; o[2] = b; o[3] = h;
   },
   dirt: (u, v, o) => {
@@ -117,6 +123,9 @@ const GEN: Record<TexKind, Gen> = {
     }
     const dark = sstep(0.6, 0.3, fbmT(u, v, 3, 3, 15));
     r *= 1 - 0.25 * dark; g *= 1 - 0.25 * dark; b *= 1 - 0.2 * dark;
+    const micro = fbmT(u, v, 128, 2, 17);
+    r *= 0.88 + 0.24 * micro; g *= 0.88 + 0.24 * micro; b *= 0.88 + 0.24 * micro;
+    h = Math.min(1, Math.max(0, h + (micro - 0.5) * 0.12));
     o[0] = r; o[1] = g; o[2] = b; o[3] = h;
   },
   gravel: (u, v, o) => {
@@ -176,9 +185,13 @@ const GEN: Record<TexKind, Gen> = {
     const patch = fbmT(u, v, 4, 4, 64), dry = fbmT(u, v, 6, 3, 65);
     const clover = voronoi(u, v, 14, 66);
     let h = 0.5 * stretch + 0.3 * blades + 0.2 * patch;
-    let r = mix(0.05, 0.3, h) * (0.8 + 0.5 * dry), g = mix(0.1, 0.42, h) * (0.9 + 0.2 * patch), b = mix(0.025, 0.1, h);
+    let r = mix(0.06, 0.27, h) * (0.8 + 0.5 * dry), g = mix(0.09, 0.33, h) * (0.9 + 0.2 * patch), b = mix(0.028, 0.095, h);
     r = mix(r, r * 1.5 + 0.06, sstep(0.55, 0.8, dry) * 0.6); g = mix(g, g * 0.9 + 0.02, sstep(0.55, 0.8, dry) * 0.6);
     if (clover.f1 < 0.22 && idr(clover.id, 1) > 0.6) { r *= 0.8; g = g * 1.15 + 0.03; h = 0.7; }
+    const soil = sstep(0.62, 0.78, fbmT(u, v, 5, 3, 67));
+    r = mix(r, 0.2 * (0.6 + h), soil * 0.55); g = mix(g, 0.14 * (0.6 + h), soil * 0.55); b = mix(b, 0.08 * (0.6 + h), soil * 0.55);
+    const straw = sstep(0.68, 0.86, fbmT(u, v, 24, 2, 68)) * stretch;
+    r = mix(r, 0.46 * (0.6 + h), straw * 0.5); g = mix(g, 0.38 * (0.6 + h), straw * 0.5); b = mix(b, 0.2 * (0.6 + h), straw * 0.5);
     o[0] = r; o[1] = g; o[2] = b; o[3] = h;
   },
   forest: (u, v, o) => {
@@ -248,7 +261,7 @@ const GEN: Record<TexKind, Gen> = {
 };
 
 const cache = new Map<string, THREE.DataTexture>();
-export function terrainTexture(kind: TexKind, size = 384): THREE.DataTexture {
+export function terrainTexture(kind: TexKind, size = [256, 384, 512][GFX.tex]): THREE.DataTexture {
   const key = kind + size;
   const c = cache.get(key);
   if (c) return c;
@@ -259,9 +272,10 @@ export function terrainTexture(kind: TexKind, size = 384): THREE.DataTexture {
     for (let x = 0; x < size; x++) {
       f((x + 0.5) / size, (y + 0.5) / size, o);
       const i = (y * size + x) * 4;
-      data[i] = Math.min(255, Math.max(0, o[0] * 255));
-      data[i + 1] = Math.min(255, Math.max(0, o[1] * 255));
-      data[i + 2] = Math.min(255, Math.max(0, o[2] * 255));
+      const gr = 1 + (idr(x * 7919 + y, 11) - 0.5) * 0.07;
+      data[i] = Math.min(255, Math.max(0, o[0] * 255 * gr));
+      data[i + 1] = Math.min(255, Math.max(0, o[1] * 255 * gr));
+      data[i + 2] = Math.min(255, Math.max(0, o[2] * 255 * gr));
       data[i + 3] = Math.min(255, Math.max(0, o[3] * 255));
     }
   const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);

@@ -16,14 +16,20 @@ import { Vehicle } from './vehicle';
 import { CarModel } from './carModel';
 import { Effects } from './fx';
 import { ChaseCam, InputState, AudioSys } from './controls';
-import { clamp } from './util';
+import { clamp, GFX } from './util';
+import { installFogPatch } from './fog';
+import { MotionBlurPass, LENS_SHADER, LensFX } from './post';
+
+installFogPatch();
 
 export type Quality = 'low' | 'medium' | 'high';
 const QUALITY = {
-  low: { pr: 0.75, shadow: 1024, R: 5, msaa: 0, bloom: false, budget: 5 },
-  medium: { pr: 1, shadow: 2048, R: 7, msaa: 2, bloom: true, budget: 6 },
-  high: { pr: Math.min(window.devicePixelRatio || 1, 1.5), shadow: 4096, R: 9, msaa: 4, bloom: true, budget: 7 },
+  low: { pr: 0.75, shadow: 1024, R: 5, msaa: 0, bloom: false, budget: 5, tex: 0 as 0 | 1 | 2, mb: false },
+  medium: { pr: 1, shadow: 2048, R: 7, msaa: 2, bloom: true, budget: 6, tex: 1 as 0 | 1 | 2, mb: true },
+  high: { pr: Math.min(window.devicePixelRatio || 1, 1.5), shadow: 4096, R: 9, msaa: 4, bloom: true, budget: 7, tex: 2 as 0 | 1 | 2, mb: true },
 };
+const FOV_PRESETS = [56, 62, 70];
+const FOV_NAMES = ['Cinema', 'Normal', 'Amplo'];
 
 export interface GameOpts { canvas: HTMLCanvasElement; biome: Biome; weather: 'dynamic' | WeatherId; quality: Quality; onProgress: (p: number, msg: string) => void }
 export interface Note { dir: number; sev: number; dist: number }
@@ -31,46 +37,16 @@ export interface Hud {
   speed: number; rpm: number; gear: string; time: number; progress: number; length: number; state: 'ready' | 'racing' | 'finished'; countdown: number;
   damage: number; weather: string; wet: number; dirt: number; notes: Note[]; fps: number; surface: string; paused: boolean; assist: boolean;
   px: number; pz: number; splits: number[]; muted: boolean; flipped: boolean; air: boolean; rain: number; cam: number; best: number;
+  mb: boolean; lens: number; fovName: string; fovDeg: number;
 }
 export interface ReviewItem { label: string; ok: boolean; detail: string }
 export interface ReviewGroup { agent: string; role: string; items: ReviewItem[] }
 
-const GRADE = {
-  uniforms: { tDiffuse: { value: null as THREE.Texture | null }, uTime: { value: 0 }, uRain: { value: 0 }, uSpeed: { value: 0 }, uSat: { value: 1 }, uCon: { value: 1 }, uFlash: { value: 0 }, uAspect: { value: 1.7 }, uVig: { value: 0.35 } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime,uRain,uSpeed,uSat,uCon,uFlash,uAspect,uVig; varying vec2 vUv;
-float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-void main(){
-  vec2 uv = vUv; vec2 off = vec2(0.); float dm = 0.;
-  if(uRain>0.02){
-    for(int l=0;l<2;l++){
-      float fl = float(l);
-      vec2 g = uv*vec2(uAspect,1.)*vec2(6.,3.5)*(1.+fl*0.9); vec2 id = floor(g); vec2 f = fract(g)-.5;
-      float hh = h(id+fl*13.); float life = fract(uTime*0.025*(0.5+hh)+hh);
-      vec2 c = (vec2(h(id+3.1),h(id+7.7))-.5)*.5; c.y -= life*0.35;
-      float d = length((f-c)*vec2(1.,1.5)); float r = 0.05+0.05*hh;
-      float m = smoothstep(r, r*0.35, d) * step(hh, uRain*0.45) * smoothstep(0.,0.12,life) * smoothstep(1.,0.85,life);
-      off += (f-c)*m*0.035; dm += m;
-    }
-  }
-  vec2 dir = uv-.5; float rb = uSpeed*0.006;
-  vec3 col = texture2D(tDiffuse, uv+off).rgb*0.5 + texture2D(tDiffuse, uv+off - dir*rb).rgb*0.3 + texture2D(tDiffuse, uv+off - dir*rb*2.).rgb*0.2;
-  col *= 1.0 - dm*0.06;
-  float lum = dot(col, vec3(.2126,.7152,.0722));
-  col = mix(vec3(lum), col, uSat);
-  col = (col-.5)*uCon+.5;
-  float v = smoothstep(0.95, 0.25, length(dir*vec2(1.,0.85)));
-  col *= mix(1.-uVig, 1., v);
-  col += (h(uv*vec2(1731.,911.)+uTime)-.5)*0.025;
-  col += vec3(uFlash*0.25);
-  gl_FragColor = vec4(max(col,0.), 1.);
-}`,
-};
-
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0));
 
 export class Game {
-  renderer!: THREE.WebGLRenderer; composer!: EffectComposer; grade!: ShaderPass; bloom?: UnrealBloomPass;
+  renderer!: THREE.WebGLRenderer; composer!: EffectComposer; grade!: ShaderPass; bloom?: UnrealBloomPass; mbPass?: MotionBlurPass; lens!: LensFX;
+  mbOn = true; fovIdx = 1; private prevVP = new THREE.Matrix4(); private tmpM = new THREE.Matrix4(); private tmpM2 = new THREE.Matrix4(); private mbSkip = 3; private lastLand = 0; private tmpSun = new THREE.Vector3(); private tmpFwd = new THREE.Vector3();
   world!: World; atmo!: Atmosphere; terrain!: Terrain; veg!: Vegetation; field!: Field; colliders = new Colliders();
   veh!: Vehicle; car!: CarModel; fx!: Effects; cam!: ChaseCam; input = new InputState(); audio = new AudioSys();
   props!: Props;
@@ -91,10 +67,11 @@ export class Game {
   async init() {
     const { canvas, biome, quality, onProgress } = this.o;
     this.q = QUALITY[quality];
+    GFX.tex = this.q.tex; GFX.msaa = this.q.msaa; GFX.a2c = this.q.msaa > 0; this.mbOn = this.q.mb;
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }));
     r.setPixelRatio(this.q.pr);
     r.setSize(window.innerWidth, window.innerHeight, false);
-    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1;
     onProgress(0.02, 'AGENTE 7 — gerando traçado procedural, drenagem e relevo…'); await nextFrame();
     this.world = new World(biome);
@@ -130,13 +107,20 @@ export class Game {
     // pós-processamento
     const size = r.getSize(new THREE.Vector2());
     const rt = new THREE.WebGLRenderTarget(size.x * this.q.pr, size.y * this.q.pr, { type: THREE.HalfFloatType, samples: this.q.msaa });
+    rt.depthTexture = new THREE.DepthTexture(size.x * this.q.pr, size.y * this.q.pr);
     this.composer = new EffectComposer(r, rt);
     this.composer.addPass(new RenderPass(scene, this.cam.cam));
-    if (this.q.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.16, 0.7, 0.92); this.composer.addPass(this.bloom); }
+    if (this.q.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.2, 0.85, 0.9); this.composer.addPass(this.bloom); }
+    this.mbPass = new MotionBlurPass();
+    this.mbPass.uniforms.uNear.value = this.cam.cam.near; this.mbPass.uniforms.uFar.value = this.cam.cam.far;
+    this.mbPass.enabled = this.mbOn;
+    this.composer.addPass(this.mbPass);
     this.composer.addPass(new OutputPass());
-    this.grade = new ShaderPass(GRADE as any);
+    this.grade = new ShaderPass(LENS_SHADER as any);
     this.composer.addPass(this.grade);
+    this.lens = new LensFX(this.grade.uniforms.uMud.value, this.grade.uniforms.uMudC.value);
     this.composer.setPixelRatio(this.q.pr); this.composer.setSize(size.x, size.y);
+    this.grade.uniforms.uPx.value.set(1 / (size.x * this.q.pr), 1 / (size.y * this.q.pr));
     window.addEventListener('resize', this.onResize);
     // carregamento do cenário próximo ao jogador
     this.terrain.setR(3);
@@ -160,11 +144,13 @@ export class Game {
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setSize(w, h, false); this.composer.setSize(w, h); this.cam.cam.aspect = w / h; this.cam.cam.updateProjectionMatrix();
     this.grade.uniforms.uAspect.value = w / h;
+    this.grade.uniforms.uPx.value.set(1 / (w * this.q.pr), 1 / (h * this.q.pr));
   };
 
   start() {
     this.audio.start();
     this.running = true; this.last = performance.now();
+    (window as unknown as { __rally?: Game }).__rally = this;
     const loop = (now: number) => {
       if (this.disposed) return;
       this.raf = requestAnimationFrame(loop);
@@ -183,6 +169,9 @@ export class Game {
     if (I.was('KeyR')) this.resetToRoad();
     if (I.was('KeyC')) { this.camIdx = (this.camIdx + 1) % 4; this.cam.zoom = [0.62, 1, 1.5, 2.2][this.camIdx]; }
     if (I.was('KeyT')) this.cycleWeather();
+    if (I.was('KeyB')) { this.mbOn = !this.mbOn; if (this.mbPass) this.mbPass.enabled = this.mbOn; }
+    if (I.was('KeyX')) this.lens.clean();
+    if (I.was('KeyF')) { this.fovIdx = (this.fovIdx + 1) % FOV_PRESETS.length; this.cam.fovBase = FOV_PRESETS[this.fovIdx]; }
     if (I.was('KeyG')) { this.assistOn = !this.assistOn; veh.assist = this.assistOn ? 0.6 : 0; }
     if (I.was('KeyM')) { this.audio.muted = !this.audio.muted; }
     if (I.was('Equal') || I.was('NumpadAdd')) this.cam.zoom = clamp(this.cam.zoom - 0.1, 0.5, 2.4);
@@ -224,6 +213,7 @@ export class Game {
     this.fx.update(veh, dt, this.atmo.wet, rainK, w.biome.cold);
     this.fx.marks.update(veh, w, this.atmo.wet);
     for (const im of veh.impacts) this.car.dent(im.local, im.dir, im.mag);
+    this.lensEvents(dt, veh);
     const wind = this.tmpV.set(-this.atmo.state.wind * 2, 0, -this.atmo.state.wind);
     this.fx.solid.update(dt, wind, (x, z) => w.ground(x, z)); this.fx.soft.update(dt, wind, (x, z) => w.ground(x, z));
     // visual
@@ -246,15 +236,67 @@ export class Game {
     const lightK = clamp(0.45 + this.atmo.sunLight.intensity * 0.14, 0.4, 1) * (1 - S.dark * 0.3);
     this.fx.setView(this.renderer.domElement.height / (2 * Math.tan((this.cam.cam.fov * Math.PI) / 360)), this.atmo.fogColor, this.atmo.fog.density, new THREE.Color(lightK, lightK, lightK * 1.02));
     this.audio.update(veh, w.biome.cold ? 0 : S.rain, inp.throttle, this.surfSpray);
-    this.grade.uniforms.uTime.value += dt;
-    this.grade.uniforms.uRain.value = w.biome.cold ? 0 : clamp(S.rain * 1.1, 0, 1);
-    this.grade.uniforms.uSpeed.value = clamp(veh.speed / 55, 0, 1);
     this.grade.uniforms.uSat.value = w.biome.grade.sat * (1 - S.dark * 0.12);
     this.grade.uniforms.uCon.value = w.biome.grade.contrast;
     this.grade.uniforms.uFlash.value = this.atmo.flash;
+    this.grade.uniforms.uVig.value = 0.3 + clamp(veh.speed / 70, 0, 0.18);
   }
 
-  render(_dt: number) {
+  /** respingos de lama / água / neve na lente e solavancos de câmera */
+  private lensEvents(dt: number, veh: Vehicle) {
+    const lens = this.lens, S = this.atmo.state, cold = this.world.biome.cold;
+    let mudW = 0, waterW = 0, snowW = 0;
+    for (const wl of veh.wheels) {
+      if (!wl.contact) continue;
+      const sf = wl.surf;
+      if (sf.p.spray === 'mud') mudW++; else if (sf.p.spray === 'snow') snowW++;
+      if (sf.water || sf.puddle * this.atmo.wet > 0.5) waterW++;
+    }
+    const sp = veh.speed, spK = clamp(sp / 18, 0, 1.4), wetK = 0.45 + this.atmo.wet * 0.55;
+    if (mudW && sp > 7 && Math.random() < dt * mudW * 0.34 * spK * wetK) { lens.spawn(0, this.mud, 0.032 + Math.random() * 0.06); this.cam.jolt(0.35); }
+    if (snowW && sp > 9 && Math.random() < dt * snowW * 0.12 * spK) { lens.spawn(0, [0.5, 0.52, 0.54], 0.03 + Math.random() * 0.04); this.cam.jolt(0.15); }
+    if (waterW && sp > 6 && Math.random() < dt * waterW * 0.9 * spK) { lens.spawn(1, [0.8, 0.85, 0.9], 0.03 + Math.random() * 0.05); this.cam.jolt(0.15); }
+    if (veh.landing > 0.45 && this.lastLand <= 0.45) {
+      const n = mudW ? 2 : waterW ? 2 : 0;
+      for (let i = 0; i < n; i++) lens.spawn(waterW && !mudW ? 1 : 0, waterW && !mudW ? [0.8, 0.85, 0.9] : this.mud, 0.04 + Math.random() * 0.06);
+      this.cam.jolt(0.6);
+    }
+    this.lastLand = veh.landing;
+    lens.update(dt, cold ? S.rain * 0.3 : S.rain * 1.1, sp);
+  }
+
+  render(dt: number) {
+    const cam = this.cam.cam, U = this.grade.uniforms, S = this.atmo.state;
+    cam.updateMatrixWorld(); cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+    const vp = this.tmpM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    // ---- motion blur (reprojeção): obturador ≈ 1/120 s
+    if (this.mbPass && this.mbOn) {
+      const M = this.mbPass.uniforms;
+      M.uCurrToPrev.value.multiplyMatrices(this.prevVP, this.tmpM2.copy(vp).invert());
+      const paused = this.paused || this.mbSkip > 0;
+      M.uStrength.value = paused ? 0 : clamp(1 / 120 / Math.max(dt, 1e-3), 0, 0.85) * (1 + clamp(this.veh.speed / 60, 0, 0.3));
+      M.uMaxLen.value = 0.032;
+      M.uTime.value += dt;
+      const cp = this.tmpSun.copy(this.veh.pos); cp.y += 0.35;
+      const vz = -cp.clone().applyMatrix4(cam.matrixWorldInverse).z;
+      cp.project(cam);
+      const hh = 2 * Math.max(0.5, vz) * Math.tan((cam.fov * Math.PI) / 360), ww = hh * cam.aspect;
+      M.uCarUV.value.set(cp.x * 0.5 + 0.5, cp.y * 0.5 + 0.5); M.uCarRad.value.set(3.1 / ww, 2.5 / hh); M.uCarZ.value = vz;
+    }
+    this.prevVP.copy(vp);
+    if (this.mbSkip > 0) this.mbSkip--;
+    // ---- lente: gotas, lama, raios de sol
+    U.uTime.value += dt;
+    U.uRain.value = clamp(this.lens.wet * 1.15, 0, 1);
+    U.uWetLens.value = this.lens.wet * 0.45;
+    U.uSpeed.value = clamp(this.veh.speed / 55, 0, 1);
+    const sun = this.tmpSun.copy(this.atmo.sunDir).multiplyScalar(1000).add(cam.position);
+    sun.project(cam);
+    U.uSunUV.value.set(sun.x * 0.5 + 0.5, sun.y * 0.5 + 0.5);
+    cam.getWorldDirection(this.tmpFwd);
+    const facing = this.tmpFwd.dot(this.atmo.sunDir);
+    U.uSunVis.value = clamp(facing * 2.4 - 0.15, 0, 1) * Math.pow(1 - S.cover, 1.3) * (1 - S.rain) * (1 - S.dark);
+    U.uSunCol.value.copy(this.atmo.sunLight.color);
     this.composer.render();
   }
 
@@ -264,7 +306,7 @@ export class Game {
     const a = w.at(s);
     v.place(a.x, a.z, a.th, w.ground(a.x, a.z));
     this.penalty += this.state === 'racing' ? 8 : 0;
-    this.cam.init(v);
+    this.cam.init(v); this.mbSkip = 3;
   }
 
   cycleWeather() {
@@ -278,7 +320,7 @@ export class Game {
     this.veh.place(sp.x, sp.z, sp.th, sp.y);
     this.car.resetDamage(); this.veh.damage = { front: 0, rear: 0, left: 0, right: 0, top: 0, total: 0 };
     this.state = 'ready'; this.countdown = 3.4; this.time = 0; this.splits = []; this.lastSplit = 0; this.penalty = 0; this.dirt = 0;
-    this.cam.init(this.veh);
+    this.cam.init(this.veh); this.mbSkip = 3; this.lens.clean();
   }
 
   getHud(): Hud {
@@ -292,6 +334,7 @@ export class Game {
       speed: v.speed * 3.6, rpm: v.rpm, gear: v.reverse ? 'R' : String(v.gear), time: this.time + this.penalty, progress: s, length: w.length, state: this.state, countdown: this.countdown,
       damage: v.damage.total, weather: (this.atmo.mode === 'dynamic' ? 'Dinâmico · ' : '') + wl.label, wet: this.atmo.wet, dirt: this.dirt, notes, fps: this.fps, surface: this.surfLabel, paused: this.paused, assist: this.assistOn,
       px: v.pos.x, pz: v.pos.z, splits: this.splits, muted: this.audio.muted, flipped: up.y < 0.25 && v.speed < 3, air: v.airborne > 0.3, rain: this.atmo.state.rain, cam: this.cam.zoom, best: this.best,
+      mb: this.mbOn, lens: this.lens.dirt, fovName: FOV_NAMES[this.fovIdx], fovDeg: this.cam.cam.fov,
     };
   }
 
@@ -339,6 +382,13 @@ export class Game {
         ok('LOD e afinamento por distância', true, `${this.field.stats.drawn} instâncias visíveis`),
         ok('Desempenho', this.fps > 28, `${this.fps.toFixed(0)} fps · ${(info.triangles / 1000).toFixed(0)}k tri · ${info.calls} draw calls`) ] },
     ];
+  }
+
+  /** depuração: executa N quadros simulados e devolve o canvas como PNG (data URL) */
+  debugShot(frames = 1, dt = 1 / 60): string {
+    this.paused = false; cancelAnimationFrame(this.raf); this.running = false;
+    for (let i = 0; i < frames; i++) { this.tick(dt); this.render(dt); }
+    return this.renderer.domElement.toDataURL('image/png');
   }
 
   dispose() {

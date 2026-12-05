@@ -39,11 +39,23 @@ Os arquivos de produção são gerados em `dist/`.
 | `C` | Alternar câmera |
 | `+` / `-` | Ajustar distância da câmera |
 | `T` | Alternar clima |
+| `B` | Motion blur ligado/desligado |
+| `X` | Limpar a lente (lama, chuva, neve) |
+| `F` | Campo de visão: Cinema / Normal / Amplo |
 | `G` | Ativar/desativar assistências |
 | `M` | Ativar/desativar som |
 | `V` | Exibir revisão dos agentes |
 | `H` | Ocultar/exibir HUD |
 | `Esc` / `P` | Pausar |
+
+## Gráficos (versão realista)
+
+- **Árvores**: cascas por campo de altura periódico (fissuras, placas, líquen, musgo) com normal map; folhas com veias, sombras internas, normal map, translucidez com contraluz e alpha-to-coverage; AO na copa e variação de tom por árvore.
+- **Terreno**: texturas de lama/terra/grama com microdetalhe, rocha triplanar nos penhascos, respingo de lama na borda da pista, faixas pintadas no asfalto, poças e sulcos.
+- **Iluminação**: sombras suaves (PCF com raio), luz de preenchimento fria, neblina por altura com espalhamento do sol (`src/game/fog.ts`), raios de sol e brilho na lente.
+- **Câmera/FOV**: FOV dinâmico por velocidade e aceleração, solavancos ao receber lama/água e nos pousos.
+- **Pós-processamento** (`src/game/post.ts`): motion blur por reprojeção de profundidade (com máscara do carro), gotas de chuva com refração, respingos de lama/água/neve na lente que escorrem e secam, aberração cromática, nitidez, split-toning, vinheta e grão.
+- **Pistas**: cartazes de patrocinadores, placas chevron, fitas de isolamento, pilhas de pneus, balizadores refletivos e arcos de setor.
 
 ## Estrutura do projeto
 

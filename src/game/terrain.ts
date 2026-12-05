@@ -24,6 +24,8 @@ export function createTerrainMaterial(world: World, U: TerrainUniforms): THREE.M
     uTint: { value: ps.map((p) => new THREE.Vector3(...p.tint)) },
     uLP: { value: ps.map((p) => new THREE.Vector4(p.scale, p.rough, p.wetSens, p.bump)) },
     uCenterGrass: { value: B.centerGrass },
+    uMark: { value: B.roadA === 'asphalt' ? 1 : 0 },
+    uSpill: { value: B.roadA === 'mud' || B.roadA === 'redMud' || B.roadB === 'mud' || B.roadB === 'redMud' ? 1 : B.roadA === 'asphalt' ? 0.3 : B.cold ? 0 : 0.7 },
     uRockStart: { value: B.terrain.rockStart },
     uVT0: { value: new THREE.Vector3(...B.vergeTintA) }, uVT1: { value: new THREE.Vector3(...B.vergeTintB) },
     uTime: U.uTime, uWet: U.uWet, uPud: U.uPud, uRain: U.uRain,
@@ -40,7 +42,7 @@ vWPos = position; vRoad = aRoad; vEx = aEx; vWN = normal;`);
       .replace('#include <common>', `#include <common>
 uniform sampler2D uT0,uT1,uT2,uT3,uT4,uNoise;
 uniform vec3 uTint[5]; uniform vec4 uLP[5];
-uniform float uWet,uPud,uTime,uRain,uCenterGrass,uRockStart; uniform vec3 uVT0,uVT1;
+uniform float uWet,uPud,uTime,uRain,uCenterGrass,uRockStart,uMark,uSpill; uniform vec3 uVT0,uVT1;
 varying vec3 vWPos; varying vec4 vRoad; varying vec4 vEx; varying vec3 vWN;
 float gH; float gR; float gRough; float gPud; float gFade;
 float hsh(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
@@ -72,7 +74,9 @@ float hV = mix(l2.a*uLP[2].w, l3.a*uLP[3].w, vm);
 vec4 vp = mix(uLP[2], uLP[3], vm);
 float slope = 1.0 - normalize(vWN).y;
 float rockW = smoothstep(uRockStart, uRockStart+.14, slope + (nD.r-.5)*.1);
-cV = mix(cV, l4.rgb*uTint[4]*(0.85+0.3*nM.g), rockW); hV = mix(hV, l4.a*uLP[4].w, rockW); vp = mix(vp, uLP[4], rockW);
+vec3 bw = pow(abs(normalize(vWN)), vec3(4.)); bw /= (bw.x+bw.y+bw.z);
+vec4 l4t = l4*bw.y + sampL(uT4, vWPos.zy, uLP[4].x)*bw.x + sampL(uT4, vWPos.xy, uLP[4].x)*bw.z;
+cV = mix(cV, l4t.rgb*uTint[4]*(0.85+0.3*nM.g), rockW); hV = mix(hV, l4t.a*uLP[4].w, rockW); vp = mix(vp, uLP[4], rockW);
 float cover = vEx.z * (1.0 - smoothstep(.45,.75,slope));
 cV = mix(cV, vec3(.9,.93,1.)*(.9+.12*nF.r), cover); vp.y = mix(vp.y,.7,cover); hV = mix(hV, .03, cover);
 float hw = vEx.w; float alat = abs(vRoad.x);
@@ -93,9 +97,23 @@ float groove2 = exp(-dr2*dr2/0.12)*0.45;
 float rutH = (-(groove+groove2) + berm + exp(-lat2*lat2/0.3)*0.22) * rutD * depthVar * roadM;
 float shoulder = smoothstep(hw-1.7,hw-0.1,alat)*roadM;
 rutH += shoulder * rutD * 0.35 * (nF.g-.3);
+float spill = (1.0 - smoothstep(hw+0.2, hw+2.8, alat + (nF.r-.5)*1.4 + (nD.g-.5)*1.2)) * (1.0-roadM) * smoothstep(0.3,0.6,nD.b+(nF.g-.5)*.5) * uSpill;
+cV = mix(cV, cRoad*0.72, spill*0.75);
 vec3 col = mix(cV, cRoad, roadM2);
 vec4 P = mix(vp, rp, roadM2);
-float h = mix(hV, hRoad, roadM2) + rutH;
+P.y = mix(P.y, rp.y, spill*0.6);
+float h = mix(hV, hRoad, roadM2) + rutH + spill*0.05*nF.b;
+h += (texture2D(uNoise, wp*2.7).a - .5)*0.026 + (texture2D(uNoise, wp*7.3).g - .5)*0.008;
+float paint = 0.;
+if (uMark > 0.5) {
+  float onA = (1.0 - mixRoad) * roadM;
+  float edgeL = smoothstep(0.09, 0.04, abs(alat - (hw-0.6)));
+  float centerL = smoothstep(0.1, 0.045, abs(vRoad.x)) * step(fract(vRoad.y/9.0), 0.38);
+  float wear = smoothstep(0.3, 0.75, texture2D(uNoise, wp*0.8).r*0.6 + texture2D(uNoise, wp*3.1).g*0.5);
+  paint = (edgeL + centerL) * wear * onA;
+  col = mix(col, vec3(0.66,0.64,0.58), paint*0.85);
+  h += paint*0.01;
+}
 float rutK = clamp(rutD*7.,0.,1.);
 col *= 1.0 - (groove+groove2)*0.3*rutK*roadM;
 col = mix(col, col*vec3(.8,.78,.74), shoulder*rutK*0.6);
@@ -110,6 +128,7 @@ col *= 1.0 - 0.45*uWet*wk;
 col *= 1.0 - 0.32*wetBand;
 col = mix(col, col*0.28 + vec3(.02,.018,.015), pud*0.9);
 gRough = mix(P.y, 0.3, uWet*wk*(0.5+0.5*nF.b));
+gRough = mix(gRough, 0.55, paint);
 gRough = mix(gRough, 0.06, wetBand*0.6);
 gRough = mix(gRough, 0.035, pud);
 col *= mix(0.4, 1.0, vEx.x);

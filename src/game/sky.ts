@@ -5,6 +5,8 @@ import { clamp, lerp, smoothstep, mulberry32, Noise } from './util';
 import { softTexture, beamTexture, waterNormal } from './foliage';
 import { TerrainUniforms } from './terrain';
 import { World } from './world';
+import { FOGU } from './fog';
+import { LEAFU } from './field';
 
 const NOISE_GLSL = `
 float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
@@ -18,6 +20,7 @@ export class Atmosphere {
   scene: THREE.Scene;
   sunLight: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
+  fill: THREE.DirectionalLight;
   fog: THREE.FogExp2;
   state: WState;
   target: WState;
@@ -86,7 +89,9 @@ void main(){
   vec3 ovc = mix(uOver, uOver*0.4, uDark) * (0.8+0.35*pow(h,0.5));
   sky = mix(sky, ovc, ov*0.9);
   float sd = max(dot(d,uSunDir),0.);
-  vec3 col = sky + uSun*(pow(sd,900.)*40. + pow(sd,10.)*0.28 + pow(sd,3.)*0.05)*(1.-ov*0.95);
+  float hz = pow(1.-h, 5.);
+  vec3 col = sky + uSun*(pow(sd,1500.)*55. + pow(sd,120.)*1.1 + pow(sd,12.)*0.3 + pow(sd,3.)*0.07 + pow(sd,2.)*hz*0.22)*(1.-ov*0.95);
+  col = mix(col, uFogC*1.08, hz*0.35*(1.-ov));
   if(d.y>0.){
     vec2 uv = d.xz/(d.y+0.12)*0.8 + vec2(uTime*0.006, uTime*0.002);
     float n = fbm(uv*1.4) , n2 = fbm(uv*3.7+3.);
@@ -114,9 +119,14 @@ void main(){
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     const sc = this.sunLight.shadow.camera;
-    sc.left = -60; sc.right = 60; sc.top = 60; sc.bottom = -60; sc.near = 1; sc.far = 320;
-    this.sunLight.shadow.bias = -0.0005; this.sunLight.shadow.normalBias = 0.06;
+    const sh = shadowSize >= 4096 ? 78 : shadowSize >= 2048 ? 68 : 56;
+    sc.left = -sh; sc.right = sh; sc.top = sh; sc.bottom = -sh; sc.near = 1; sc.far = 340;
+    this.sunLight.shadow.bias = -0.00035; this.sunLight.shadow.normalBias = 0.05;
+    this.sunLight.shadow.radius = shadowSize >= 2048 ? 3.2 : 2.2; this.sunLight.shadow.blurSamples = 10;
     this.scene.add(this.sunLight, this.sunLight.target);
+    // luz de preenchimento fria (céu) do lado oposto ao sol — suaviza sombras sem escurecê-las demais
+    this.fill = new THREE.DirectionalLight(0x9fb6d8, 0.4);
+    this.scene.add(this.fill, this.fill.target);
 
     this.buildMountains();
     if (B.ocean) {
@@ -275,7 +285,16 @@ void main(){ float n = fbm(vec2(vU*140., vH*0.012)); float n2 = fbm(vec2(vU*400.
     this.sunLight.target.position.set(Math.round(carPos.x), carPos.y, Math.round(carPos.z));
     this.hemi.color.copy(C.zenith).lerp(over, cover * 0.7).multiplyScalar(1.1);
     this.hemi.groundColor.set(B.cold ? 0x9aa6b4 : 0x4a4a38);
-    this.hemi.intensity = lerp(0.55, 0.95, cover) * (1 - dark * 0.45) + this.flash * 2.5;
+    this.hemi.intensity = lerp(0.5, 0.9, cover) * (1 - dark * 0.45) + this.flash * 2.5;
+    this.fill.color.copy(C.zenith).lerp(new THREE.Color(0.7, 0.78, 0.92), 0.5);
+    this.fill.intensity = lerp(0.55, 0.15, cover) * (1 - dark * 0.5);
+    this.fill.position.copy(carPos).addScaledVector(new THREE.Vector3(-this.sunDir.x, 0, -this.sunDir.z).normalize(), 60).add(new THREE.Vector3(0, 35, 0));
+    this.fill.target.position.copy(carPos);
+    // neblina volumétrica: espalhamento do sol na bruma + camada baixa mais densa
+    const haze = clamp(S.fog / 1.4, 0.35, 1.8) * B.sky.haze;
+    FOGU.uFogSunDir.value.copy(this.sunDir);
+    FOGU.uFogSunCol.value.copy(C.sun).multiplyScalar(Math.pow(1 - cover, 1.4) * 0.5 * haze * (1 - dark));
+    FOGU.uFogH.value.y = lerp(0.045, 0.016, clamp(S.fog / 3.5, 0, 1));
     this.scene.environmentIntensity = lerp(0.75, 0.9, cover) * (1 - dark * 0.4) + this.flash * 1.2;
     this.renderer.toneMappingExposure = B.grade.exposure;
     // montanhas
@@ -311,6 +330,11 @@ void main(){ float n = fbm(vec2(vU*140., vH*0.012)); float n2 = fbm(vec2(vU*400.
   private updateFx(dt: number, cam: THREE.Camera, car: THREE.Vector3, vel: THREE.Vector3, ground: (x: number, z: number) => number) {
     const cp = cam.position;
     this.skyMesh.position.copy(cp);
+    // base da camada de névoa acompanha o relevo sob a câmera (suavizado)
+    const gb = ground(cp.x, cp.z) - 2.5;
+    FOGU.uFogH.value.x += (gb - FOGU.uFogH.value.x) * Math.min(1, dt * 1.5);
+    LEAFU.uSunV.value.copy(this.sunDir).transformDirection(cam.matrixWorldInverse);
+    LEAFU.uSunC.value.copy(this.sunLight.color).multiplyScalar(Math.max(0, this.sunLight.intensity) * 0.22 * (1 - this.state.cover * 0.8));
     this.mountains.forEach((m) => m.position.set(cp.x, 0, cp.z));
     this.skyMat.uniforms.uTime.value = this.time;
     if (this.ocean) { this.ocean.position.set(cp.x, 0, cp.z); const nm = this.oceanMat!.normalMap!; nm.offset.set(this.time * 0.004, this.time * 0.003); }

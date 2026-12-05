@@ -65,6 +65,7 @@ function HudView({ game, h, onMenu }: { game: Game; h: Hud; onMenu: () => void }
         <div className="rounded bg-black/45 px-3 py-1 backdrop-blur">☁ {h.weather}</div>
         <div className="rounded bg-black/45 px-3 py-1 backdrop-blur">Superfície: <b>{h.surface || '—'}</b></div>
         <div className="rounded bg-black/45 px-3 py-1 backdrop-blur">Umidade {Math.round(h.wet * 100)}% · Sujeira {Math.round(h.dirt * 100)}%</div>
+        <div className="rounded bg-black/45 px-3 py-1 backdrop-blur">Lente suja {Math.round(h.lens * 100)}% · FOV {h.fovName} {Math.round(h.fovDeg)}° · Blur {h.mb ? 'ON' : 'OFF'}</div>
         <div className="rounded bg-black/45 px-3 py-1 backdrop-blur">Dano <span className="inline-block h-1.5 w-20 overflow-hidden rounded bg-white/20 align-middle"><span className="block h-full bg-red-500" style={{ width: `${h.damage * 100}%` }} /></span></div>
         <div className="rounded bg-black/30 px-3 py-1 text-[10px] text-white/70">{h.fps.toFixed(0)} fps · assist {h.assist ? 'ON' : 'OFF'}</div>
       </div>
@@ -106,7 +107,7 @@ function HudView({ game, h, onMenu }: { game: Game; h: Hud; onMenu: () => void }
 }
 
 function Controls() {
-  const rows: [string, string][] = [['W / ↑', 'Acelerar'], ['S / ↓', 'Frear / ré'], ['A D / ← →', 'Direção'], ['Espaço', 'Freio de mão'], ['R', 'Voltar à pista'], ['C  ·  + / −', 'Distância da câmera'], ['T', 'Alternar clima'], ['G', 'Assistências (tração/contra-esterço)'], ['M', 'Som'], ['Esc / P', 'Pausar']];
+  const rows: [string, string][] = [['W / ↑', 'Acelerar'], ['S / ↓', 'Frear / ré'], ['A D / ← →', 'Direção'], ['Espaço', 'Freio de mão'], ['R', 'Voltar à pista'], ['C  ·  + / −', 'Distância da câmera'], ['T', 'Alternar clima'], ['B', 'Motion blur on/off'], ['X', 'Limpar a lente (lama/chuva)'], ['F', 'Campo de visão (FOV)'], ['G', 'Assistências (tração/contra-esterço)'], ['M', 'Som'], ['Esc / P', 'Pausar']];
   return <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm">{rows.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><span className="font-mono text-amber-300">{k}</span><span className="text-white/70">{v}</span></div>)}</div>;
 }
 
@@ -181,7 +182,7 @@ export default function App() {
       <canvas key={session} ref={canvasRef} className="absolute inset-0 h-full w-full" />
       {screen === 'play' && hud && gameRef.current && !hideHud && <HudView game={gameRef.current} h={hud} onMenu={stop} />}
       {screen === 'play' && gameRef.current && (
-        <div className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 text-[11px] text-white/45">V: revisão dos agentes · H: ocultar HUD · Esc: pausa · C: câmera · T: clima</div>
+        <div className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 text-[11px] text-white/45">V: revisão · H: HUD · Esc: pausa · C: câmera · T: clima · B: motion blur · X: limpar lente · F: FOV</div>
       )}
       {screen === 'play' && showRev && gameRef.current && <ReviewPanel game={gameRef.current} onClose={() => setShowRev(false)} />}
       {screen === 'loading' && (

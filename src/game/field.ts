@@ -19,24 +19,35 @@ export interface FieldChunk { cx: number; cz: number; far: Item[]; near: Item[];
 
 export const WIND = { uTime: { value: 0 }, uWind: { value: 0.5 } };
 
-/** injeta vento e remove inversão de normais em faces traseiras (cartões de folhagem) */
-export function foliageMaterial(m: THREE.MeshStandardMaterial) {
+/** luz do sol em espaço de vista + cor, usado na translucidez das folhas (atualizado por Atmosphere) */
+export const LEAFU = { uSunV: { value: new THREE.Vector3(0, 1, 0) }, uSunC: { value: new THREE.Color(0, 0, 0) } };
+
+/** injeta vento, variação de tom por instância, translucidez (folhas) e remove inversão de normais em faces traseiras */
+export function foliageMaterial(m: THREE.MeshStandardMaterial, leaf = false) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = WIND.uTime; sh.uniforms.uWind = WIND.uWind;
+    sh.uniforms.uSunV = LEAFU.uSunV; sh.uniforms.uSunC = LEAFU.uSunC;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aSway; uniform float uTime; uniform float uWind;')
+      .replace('#include <common>', '#include <common>\nattribute float aSway; uniform float uTime; uniform float uWind; varying float vTone;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef USE_INSTANCING
 vec3 ip = vec3(instanceMatrix[3]);
 #else
 vec3 ip = vec3(0.);
 #endif
+vTone = 0.84 + 0.3*fract(sin(dot(ip.xz, vec2(12.9898,78.233)))*43758.5453);
 float ph = uTime*1.5 + ip.x*0.13 + ip.z*0.11;
 transformed += vec3(sin(ph)+0.5*sin(ph*2.3+position.y*0.3), 0., cos(ph*0.8+1.3)*0.7) * aSway * uWind * 0.35;
 transformed.x += sin(uTime*6.0 + position.x*4.0 + position.z*3.0 + ip.x) * 0.025 * aSway * uWind;`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''));
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vTone; uniform vec3 uSunV; uniform vec3 uSunC;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= vTone;')
+      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+${leaf ? `{ vec3 lvd = normalize(vViewPosition); float trn = pow(clamp(dot(-lvd, uSunV), 0.0, 1.0), 2.6);
+  totalEmissiveRadiance += diffuseColor.rgb * uSunC * trn * 0.5; }` : ''}`);
   };
-  m.customProgramCacheKey = () => 'foliage';
+  m.customProgramCacheKey = () => 'foliage' + (leaf ? 'L' : '');
 }
 
 export class Field {

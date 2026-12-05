@@ -228,6 +228,94 @@ function spectatorGeo(v: number): THREE.BufferGeometry {
   return mergeN([body, skin]);
 }
 
+// ---------- cartazes de patrocinadores, placas chevron, fitas, pneus e balizadores ----------
+const SPONSORS: [string, string, string][] = [['NITRO OIL', '#d90f0f', '#ffffff'], ['TURBO TYRES', '#0b2a6b', '#ffd400'], ['APEX BRAKES', '#141414', '#ff4a1c'], ['MUDDER ENERGY', '#14782f', '#ffffff'], ['REAL RALLY', '#c8102e', '#ffffff'], ['ROCKET FUEL', '#ff7a00', '#121212'], ['VOLTA RACING', '#f1f1ee', '#0b2a6b'], ['SPEEDLINE', '#5b1fa8', '#ffffff']];
+let bannerTexture: THREE.CanvasTexture | null = null;
+function bannerTex(): THREE.CanvasTexture {
+  if (bannerTexture) return bannerTexture;
+  const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512;
+  const c = cv.getContext('2d')!; const r = mulberry32(99);
+  SPONSORS.forEach(([name, bg, fg], i) => {
+    const x = (i % 2) * 512, y = Math.floor(i / 2) * 128;
+    c.save(); c.beginPath(); c.rect(x, y, 512, 128); c.clip();
+    c.fillStyle = bg; c.fillRect(x, y, 512, 128);
+    c.fillStyle = fg; c.globalAlpha = 0.18; c.beginPath(); c.moveTo(x + 330, y); c.lineTo(x + 420, y); c.lineTo(x + 340, y + 128); c.lineTo(x + 250, y + 128); c.fill(); c.globalAlpha = 1;
+    c.fillStyle = fg; c.fillRect(x, y + 6, 512, 5); c.fillRect(x, y + 117, 512, 5);
+    c.font = 'italic 900 62px Impact, Arial Black, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.shadowColor = 'rgba(0,0,0,0.45)'; c.shadowBlur = 4; c.shadowOffsetY = 3;
+    c.fillText(name, x + 256, y + 66, 470); c.shadowColor = 'transparent';
+    // tecido: dobras verticais, sujeira e desgaste
+    for (let k = 0; k < 14; k++) { const g = c.createLinearGradient(x + k * 37, 0, x + k * 37 + 30, 0); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, `rgba(0,0,0,${0.05 + r() * 0.07})`); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(x + k * 37, y, 30, 128); }
+    const gd = c.createLinearGradient(0, y + 128, 0, y + 70); gd.addColorStop(0, 'rgba(60,40,20,0.38)'); gd.addColorStop(1, 'rgba(60,40,20,0)'); c.fillStyle = gd; c.fillRect(x, y + 70, 512, 58);
+    for (let k = 0; k < 90; k++) { c.fillStyle = `rgba(70,50,30,${r() * 0.18})`; c.fillRect(x + r() * 512, y + 60 + r() * 68, 1 + r() * 4, 1 + r() * 8); }
+    c.restore();
+  });
+  bannerTexture = new THREE.CanvasTexture(cv); bannerTexture.colorSpace = THREE.SRGBColorSpace; bannerTexture.anisotropy = 8;
+  return bannerTexture;
+}
+function bannerGeo(v: number): THREE.BufferGeometry {
+  const post = new GB(), face = new GB();
+  for (const x of [-2.1, 2.1]) box(post, x, 1.15, 0, 0.08, 2.3, 0.08, [0.35, 0.35, 0.37], 0.1);
+  box(post, 0, 1.45, 0, 4.4, 0.05, 0.06, [0.3, 0.3, 0.32], 0.1); box(post, 0, 0.55, 0, 4.4, 0.04, 0.06, [0.3, 0.3, 0.32], 0.1);
+  const col = v % 2, row = Math.floor(v / 2), u0 = col * 0.5, v0 = 1 - (row + 1) / 4;
+  const q = [[-2.2, 0.55], [2.2, 0.55], [2.2, 1.65], [-2.2, 1.65]];
+  const uvs = [[u0, v0], [u0 + 0.5, v0], [u0 + 0.5, v0 + 0.25], [u0, v0 + 0.25]];
+  const k = q.map(([x, y], i) => face.v(x, y, 0.045, 0, 0, 1, uvs[i][0], uvs[i][1], [1, 1, 1], 0));
+  face.quad(k[0], k[1], k[2], k[3]);
+  const kb = q.map(([x, y], i) => face.v(x, y, -0.045, 0, 0, -1, uvs[i][0], uvs[i][1], [0.75, 0.75, 0.75], 0));
+  face.quad(kb[1], kb[0], kb[3], kb[2]);
+  return mergeN([post, face]);
+}
+let chevronTexture: THREE.CanvasTexture | null = null;
+function chevronTex(): THREE.CanvasTexture {
+  if (chevronTexture) return chevronTexture;
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256;
+  const c = cv.getContext('2d')!;
+  for (let d = 0; d < 2; d++) {
+    const x = d * 256;
+    c.fillStyle = '#f5c800'; c.fillRect(x, 0, 256, 256);
+    c.strokeStyle = '#111'; c.lineWidth = 14; c.strokeRect(x + 7, 7, 242, 242);
+    c.strokeStyle = '#111'; c.lineWidth = 26; c.lineCap = 'butt'; c.lineJoin = 'miter';
+    for (let k = 0; k < 2; k++) {
+      const off = k * 70 - 35, sg = d === 0 ? -1 : 1;
+      c.beginPath(); c.moveTo(x + 128 - sg * 40 + off * sg * -1, 50); c.lineTo(x + 128 + sg * 40 + off * sg * -1, 128); c.lineTo(x + 128 - sg * 40 + off * sg * -1, 206); c.stroke();
+    }
+  }
+  for (let i = 0; i < 700; i++) { c.fillStyle = `rgba(60,40,10,${Math.random() * 0.12})`; c.fillRect(Math.random() * 512, Math.random() * 256, 1 + Math.random() * 3, 1 + Math.random() * 3); }
+  chevronTexture = new THREE.CanvasTexture(cv); chevronTexture.colorSpace = THREE.SRGBColorSpace; chevronTexture.anisotropy = 8;
+  return chevronTexture;
+}
+function chevronGeo(v: number): THREE.BufferGeometry {
+  const post = new GB(), face = new GB();
+  for (const x of [-0.6, 0.6]) box(post, x, 0.9, 0, 0.07, 1.8, 0.07, [0.3, 0.3, 0.32], 0.1);
+  const u0 = v * 0.5;
+  const q = [[-0.9, 1.0], [0.9, 1.0], [0.9, 2.2], [-0.9, 2.2]];
+  const uvs = [[u0, 0], [u0 + 0.5, 0], [u0 + 0.5, 1], [u0, 1]];
+  const k = q.map(([x, y], i) => face.v(x, y, 0.045, 0, 0, 1, uvs[i][0], uvs[i][1], [1, 1, 1], 0));
+  face.quad(k[0], k[1], k[2], k[3]);
+  const kb = q.map(([x, y], i) => face.v(x, y, -0.045, 0, 0, -1, uvs[i][0], uvs[i][1], [0.6, 0.6, 0.6], 0));
+  face.quad(kb[1], kb[0], kb[3], kb[2]);
+  return mergeN([post, face]);
+}
+function tapeGeo(): THREE.BufferGeometry {
+  const stake = new GB(), red = new GB(), white = new GB();
+  box(stake, 0, 0.55, 0, 0.05, 1.1, 0.05, [0.75, 0.62, 0.45], 0.3);
+  for (let i = 0; i < 14; i++) box(i % 2 ? white : red, 0.125 + i * 0.25, 0.92 - Math.sin((i / 13) * Math.PI) * 0.06, 0, 0.25, 0.07, 0.008, i % 2 ? [1.1, 1.1, 1.1] : [1.2, 0.12, 0.1], 0.3);
+  return mergeN([stake, red, white]);
+}
+function tiresGeo(): THREE.BufferGeometry {
+  const a = new GB(), b = new GB();
+  const spots: [number, number][] = [[0, 0], [0.9, 0.15], [0.45, 0.75]];
+  spots.forEach(([x, z], si) => { for (let i = 0; i < 3; i++) { const white = si === 1 && i === 1; cyl(white ? b : a, x, i * 0.27, z, 0.42, 0.27, 12, white ? [0.9, 0.9, 0.88] : [0.1, 0.1, 0.1]); cyl(a, x, i * 0.27, z, 0.2, 0.27, 8, [0.03, 0.03, 0.03]); } });
+  return mergeN([a, b]);
+}
+function delineatorGeo(): THREE.BufferGeometry {
+  const a = new GB(), b = new GB();
+  cyl(a, 0, 0, 0, 0.045, 1.05, 6, [1.15, 1.15, 1.1]);
+  box(b, 0, 0.82, 0, 0.1, 0.16, 0.1, [1.2, 0.1, 0.08], 0.1);
+  return mergeN([a, b]);
+}
+
 export function buildPropKinds(world: World): { kinds: KindDef[]; index: Map<string, number> } {
   const B = world.biome;
   const kinds: KindDef[] = [], index = new Map<string, number>();
@@ -261,6 +349,12 @@ export function buildPropKinds(world: World): { kinds: KindDef[]; index: Map<str
   const signMat = new THREE.MeshStandardMaterial({ map: signTex(), roughness: 0.4, side: THREE.DoubleSide, vertexColors: true });
   add('sign', sg, [pm(null, 0.5, 0.5), signMat], { maxDist: 160, lodDist: 160, fadeStart: 120, cap: [60, 0] });
   if (P.hay) add('hay', [hayGeo()], pm('thatch', 0.95), { maxDist: 160, lodDist: 160, fadeStart: 100, cap: [300, 0], shadow: true });
+  const bg: THREE.BufferGeometry[] = []; for (let v = 0; v < 8; v++) bg.push(bannerGeo(v));
+  add('banner', bg, [pm(null, 0.5, 0.5), new THREE.MeshStandardMaterial({ map: bannerTex(), roughness: 0.85, side: THREE.DoubleSide, vertexColors: true })], { maxDist: 260, lodDist: 260, fadeStart: 210, cap: [200, 0], shadow: true });
+  add('chevron', [chevronGeo(0), chevronGeo(1)], [pm(null, 0.5, 0.5), new THREE.MeshStandardMaterial({ map: chevronTex(), roughness: 0.45, side: THREE.DoubleSide, vertexColors: true })], { maxDist: 230, lodDist: 230, fadeStart: 180, cap: [80, 0] });
+  add('tape', [tapeGeo()], [pm(null, 0.9), pm(null, 0.6), pm(null, 0.6)], { maxDist: 150, lodDist: 150, fadeStart: 110, cap: [900, 0] });
+  add('tires', [tiresGeo()], [pm(null, 0.95), pm(null, 0.9)], { maxDist: 190, lodDist: 190, fadeStart: 140, cap: [90, 0], shadow: true });
+  if (P.poles || P.armco || B.roadA === 'asphalt') add('post', [delineatorGeo()], [pm(null, 0.55), pm(null, 0.35)], { maxDist: 190, lodDist: 190, fadeStart: 150, cap: [500, 0] });
   add('spectator', [spectatorGeo(0), spectatorGeo(1), spectatorGeo(2)], [pm(null, 0.9), pm(null, 0.8)], { maxDist: 150, lodDist: 150, fadeStart: 90, cap: [300, 0], colored: true });
   return { kinds, index };
 }
@@ -394,6 +488,53 @@ export class Props {
         }
       }
     }
+    // ---- composição da pista: patrocinadores, chevrons, fitas, pneus, balizadores
+    const facing = (a: { th: number }, sd: number) => Math.atan2(-sd * Math.cos(a.th), sd * Math.sin(a.th));
+    const bk = idx('banner'), ck = idx('chevron'), tk = idx('tape'), tr = idx('tires');
+    const line = (kind: number, s0: number, s1: number, sd: number, off: number, step: number, col?: { r: number; h: number }) => {
+      for (let s = s0; s < s1; s += step) {
+        if (this.nearFeature(s, 10)) continue;
+        const p0 = side(s, sd, off), p1 = side(s + step, sd, off);
+        const y0 = w.ground(p0.x, p0.z), y1 = w.ground(p1.x, p1.z), dx = p1.x - p0.x, dz = p1.z - p0.z;
+        if (Math.abs(y1 - y0) > 1.4) continue;
+        this.put({ k: kind, v: 0, x: p0.x, y: y0 - 0.05, z: p0.z, r: Math.atan2(-dz, dx), s: 1, tx: 0, tz: Math.atan2(y1 - y0, Math.hypot(dx, dz)), rk: rng(), c: -1 }, col);
+      }
+    };
+    // cartazes de patrocinadores ao longo da prova
+    for (let s = 60 + rng() * 90; s < L - 40; s += 90 + rng() * 140) {
+      if (this.nearFeature(s, 22)) continue;
+      const sd = rng() < 0.5 ? 1 : -1, q = side(s, sd, 5.2 + rng() * 2.4);
+      if (Math.abs(w.ground(q.x, q.z) - q.a.y) > 3.2) continue;
+      this.put({ k: bk, v: Math.floor(rng() * 8), x: q.x, y: w.ground(q.x, q.z) - 0.05, z: q.z, r: facing(q.a, sd) + (rng() - 0.5) * 0.35, s: 1, tx: 0, tz: 0, rk: rng(), c: -1 }, { r: 0.25, h: 2.3 });
+    }
+    for (const gs of [10, L - 14]) for (const sd of [-1, 1]) { const q = side(gs, sd, 6.5); this.put({ k: bk, v: sd > 0 ? 4 : 0, x: q.x, y: w.ground(q.x, q.z) - 0.05, z: q.z, r: facing(q.a, sd), s: 1, tx: 0, tz: 0, rk: 0, c: -1 }, { r: 0.25, h: 2.3 }); }
+    // curvas: chevrons, fitas de isolamento e pilhas de pneus no lado externo
+    for (const c of w.corners) {
+      if (c.s < 60 || c.s > L - 60 || this.nearFeature((c.s + c.e) / 2, 24)) continue;
+      const outer = c.dir > 0 ? -1 : 1;
+      if (c.sev <= 4) {
+        const n = c.sev <= 2 ? 3 : 2;
+        for (let i = 0; i < n; i++) {
+          const q = side(c.s + ((c.e - c.s) * (i + 0.5)) / n, outer, 2.6);
+          this.put({ k: ck, v: c.dir > 0 ? 0 : 1, x: q.x, y: w.ground(q.x, q.z) - 0.05, z: q.z, r: q.a.th + Math.PI + outer * 0.35, s: 1.15, tx: 0, tz: 0, rk: rng(), c: -1 }, { r: 0.2, h: 2.2 });
+        }
+        line(tk, c.s - 8, c.e + 8, outer, 3.4, 3.5);
+      }
+      if (c.sev <= 2) { const q = side((c.s + c.e) / 2, outer, 2.1); this.put({ k: tr, v: 0, x: q.x, y: w.ground(q.x, q.z) - 0.05, z: q.z, r: q.a.th + (rng() - 0.5) * 0.4, s: 1.1, tx: 0, tz: 0, rk: 0, c: -1 }, { r: 0.9, h: 0.9 }); }
+    }
+    // fitas de isolamento diante das áreas de público
+    for (const cs of clusters) { if (this.nearFeature(cs, 20)) continue; for (const sd of [-1, 1]) if (rng() < 0.6) line(tk, cs - 14, cs + 14, sd, 4.2, 3.5); }
+    // balizadores refletivos
+    if (this.index.has('post')) {
+      const pk = idx('post');
+      for (const sd of [-1, 1]) for (let s = 20; s < L - 10; s += 28) {
+        if (this.nearFeature(s, 8)) continue;
+        const q = side(s, sd, 1.1);
+        this.put({ k: pk, v: 0, x: q.x, y: w.ground(q.x, q.z) - 0.03, z: q.z, r: 0, s: 1, tx: 0, tz: 0, rk: rng(), c: -1 });
+      }
+    }
+    // arcos de setor
+    [0.25, 0.5, 0.75].forEach((f, i) => { let sc = L * f; while (this.nearFeature(sc, 30) && sc < L - 40) sc += 12; this.gates.push({ ...w.at(sc), label: 'SETOR ' + (i + 1) } as any); });
     // portões de largada e chegada
     this.gates.push({ ...w.at(0), label: 'LARGADA' } as any, { ...w.at(L), label: 'CHEGADA' } as any);
   }
